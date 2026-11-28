@@ -3619,4 +3619,22 @@ UTEST(sokol_gfx_d3d11, draw_dispatch_indirect_frame_stats) {
     teardown();
 }
 
+UTEST(sokol_gfx_d3d11, texture_view_format) {
+    setup();
+    uint8_t pixels[4 * 4 * 4] = {0};
+    sg_image img = sg_make_image(&(sg_image_desc){
+        .width = 4, .height = 4,
+        .pixel_format = SG_PIXELFORMAT_RGBA8,
+        .view_format = SG_PIXELFORMAT_SRGB8A8,
+        .data = SG_RANGE(pixels),
+    });
+    const d3d11_mock_call_t* tex_call = d3d11_mock_last_call(D3D11_MOCK_CALL_CREATE_TEXTURE2D);
+    T(tex_call && (tex_call->tex2d_desc.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS));
+    sg_make_view(&(sg_view_desc){ .texture = { .image = img, .format = SG_PIXELFORMAT_SRGB8A8 } });
+    const d3d11_mock_call_t* srv_call = d3d11_mock_last_call(D3D11_MOCK_CALL_CREATE_SRV);
+    T(srv_call && (srv_call->srv_desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB));
+    T(no_errors());
+    teardown();
+}
+
 UTEST_MAIN()

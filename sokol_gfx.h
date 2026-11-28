@@ -2788,6 +2788,7 @@ typedef struct sg_features {
     bool copy_buffer_to_image_relaxed_bytes_per_row;    // if false: sg_copy_buffer_to_image .src.bytes_per_row must be a multiple of 256 (webgpu restriction)
     bool copy_image_to_image_relaxed_pixel_format;      // if false: sg_copy_image_to_image only works for renderable formats
     bool gl_texture_views;              // supports 'proper' texture views (GL 4.3+)
+    bool texture_view_formats;          // supports sg_image_desc.view_format (not on GLES3, WebGL2, GL < 4.3)
 } sg_features;
 
 /*
@@ -4266,6 +4267,7 @@ typedef struct sg_copy_image_to_image_desc {
     .num_slices         1 (3D textures: depth; array textures: number of layers)
     .num_mipmaps        1
     .pixel_format       SG_PIXELFORMAT_RGBA8 for textures, or sg_desc.environment.defaults.color_format for render targets
+    .view_format        none (optional extra pixel format for texture views, see below)
     .sample_count       1 for textures, or sg_desc.environment.defaults.sample_count for render targets
     .data               optional ptr/size pair with complete and tightly packed initial data
     .label              0 (optional string label for trace hooks)
@@ -4317,6 +4319,16 @@ typedef struct sg_copy_image_to_image_desc {
     Be aware that the initial content of pass attachments and storage images
     without initial data is undefined (not guaranteed to be zeroed).
 
+    TEXTURE VIEW FORMATS:
+
+    When sg_features.texture_view_formats is true, an image can be created
+    with an extra .view_format which only differs in sRGB encoding from the
+    .pixel_format (RGBA8 <=> SRGB8A8, or BGRA8 <=> SBGR8A8). Texture views
+    of the image can then use this format via sg_texture_view_desc.format,
+    for instance to sample an RGBA8 image with hardware sRGB decoding.
+    Storage image views and attachment views always use the image's pixel
+    format. Images with a .view_format cannot have usage.storage_image.
+
     ADVANCED TOPIC: Injecting native 3D-API textures:
 
     The following struct members allow to inject your own GL, Metal or D3D11
@@ -4344,6 +4356,7 @@ typedef struct sg_image_desc {
     int num_slices;
     int num_mipmaps;
     sg_pixel_format pixel_format;
+    sg_pixel_format view_format;
     int sample_count;
     sg_range data;
     const char* label;
@@ -4852,6 +4865,8 @@ typedef struct sg_pipeline_desc {
                         all slices
             .base       the first slice
             .count      number of slices, keeping this zero-initializied means 'all remaining slices'
+        .format         optional pixel format, must be the image's .pixel_format
+                        or .view_format (default: the image's .pixel_format)
 
     .storage_buffer     a storage-buffer-view object will be created
         .buffer         the sg_buffer parent resource, must have been created
@@ -4902,6 +4917,7 @@ typedef struct sg_texture_view_desc {
     sg_image image;
     sg_texture_view_range mip_levels;
     sg_texture_view_range slices;   // cube texture: face; array texture: layer; 3D texture: depth-slice
+    sg_pixel_format format;         // default: the image's pixel format
 } sg_texture_view_desc;
 
 typedef struct sg_view_desc {
@@ -5612,6 +5628,8 @@ typedef struct sg_stats {
     _SG_LOGITEM_XMACRO(VALIDATE_IMAGEDESC_WRITEUNSEALED_VS_WRITETRANSIENT, "sg_image_desc.usage: .write_unsealed cannot be combined with .write_transient") \
     _SG_LOGITEM_XMACRO(VALIDATE_IMAGEDESC_INITIAL_DATA_REQUIRED, "sg_image_desc.data: the image's usage flag combination requires initial data to be provided") \
     _SG_LOGITEM_XMACRO(VALIDATE_IMAGEDESC_INJECTED_EXPECT_NO_DATA, "sg_image_desc: sg_image_desc.data cannot be used to write data into injected backend API resources") \
+    _SG_LOGITEM_XMACRO(VALIDATE_IMAGEDESC_VIEWFORMAT_NOT_SUPPORTED, "sg_image_desc.view_format: not supported on this backend (sg_features.texture_view_formats)") \
+    _SG_LOGITEM_XMACRO(VALIDATE_IMAGEDESC_VIEWFORMAT, "sg_image_desc.view_format: must only differ in sRGB encoding from .pixel_format, and usage.storage_image must be false") \
     _SG_LOGITEM_XMACRO(VALIDATE_IMAGEDESC_NO_DATA_BUT_SIZE_SET, "sg_image_desc: .data.size is > 0 but .data.ptr is null") \
     _SG_LOGITEM_XMACRO(VALIDATE_IMAGEDESC_IMAGETYPE_2D_NUMSLICES, "sg_image_desc.num_slices must be exactly 1 for SG_IMAGETYPE_2D") \
     _SG_LOGITEM_XMACRO(VALIDATE_IMAGEDESC_IMAGETYPE_CUBE_NUMSLICES, "sg_image_desc.num_slices must be exactly 6 for SG_IMAGETYPE_CUBE") \
@@ -5722,6 +5740,7 @@ typedef struct sg_stats {
     _SG_LOGITEM_XMACRO(VALIDATE_VIEWDESC_IMAGE_ARRAY_SLICE, "sg_view_desc: image/attachment view slice is out of range for 2D array image (must be >=0 and <image.num_slices") \
     _SG_LOGITEM_XMACRO(VALIDATE_VIEWDESC_IMAGE_3D_SLICE, "sg_view_desc: image/attachment view slice is out of range for 3D image (must be 0)") \
     _SG_LOGITEM_XMACRO(VALIDATE_VIEWDESC_TEXTURE_EXPECT_NO_MSAA, "sg_view_desc: MSAA texture bindings not allowed on this backend (sg_features.msaa_texture_bindings)") \
+    _SG_LOGITEM_XMACRO(VALIDATE_VIEWDESC_TEXTURE_FORMAT, "sg_view_desc.texture.format must be the image's .pixel_format or .view_format") \
     _SG_LOGITEM_XMACRO(VALIDATE_VIEWDESC_TEXTURE_MIPLEVELS, "sg_view_desc: texture view mip levels are out of range (must be >=0 and <image.num_mipmaps)") \
     _SG_LOGITEM_XMACRO(VALIDATE_VIEWDESC_TEXTURE_2D_SLICES, "sg_view_desc: texture view slices are out of range for 2D image (must be 0)") \
     _SG_LOGITEM_XMACRO(VALIDATE_VIEWDESC_TEXTURE_CUBEMAP_SLICES, "sg_view_desc: texture view slices are out of range for cubemap image (must be 0)") \
@@ -7490,6 +7509,7 @@ typedef struct {
     int num_mipmaps;
     sg_image_usage usage;
     sg_pixel_format pixel_format;
+    sg_pixel_format view_format;    // _SG_PIXELFORMAT_DEFAULT if none
     int sample_count;
 } _sg_image_common_t;
 
@@ -7579,6 +7599,7 @@ typedef struct {
     int slice;
     int mip_level_count;
     int slice_count;
+    sg_pixel_format format;
 } _sg_image_view_common_t;
 
 typedef struct {
@@ -9526,6 +9547,7 @@ _SOKOL_PRIVATE void _sg_image_common_init(_sg_image_common_t* cmn, const sg_imag
     cmn->num_mipmaps = desc->num_mipmaps;
     cmn->usage = desc->usage;
     cmn->pixel_format = desc->pixel_format;
+    cmn->view_format = desc->view_format;
     cmn->sample_count = desc->sample_count;
 }
 
@@ -9662,6 +9684,7 @@ _SOKOL_PRIVATE void _sg_texture_view_common_init(_sg_image_view_common_t* cmn, c
     cmn->ref = _sg_image_ref(img);
     cmn->mip_level = desc->mip_levels.base;
     cmn->mip_level_count = _sg_def(desc->mip_levels.count, img->cmn.num_mipmaps - cmn->mip_level);
+    cmn->format = _sg_def(desc->format, img->cmn.pixel_format);
     cmn->slice = desc->slices.base;
     switch (img->cmn.type) {
         case SG_IMAGETYPE_2D:
@@ -9688,6 +9711,7 @@ _SOKOL_PRIVATE void _sg_image_view_common_init(_sg_image_view_common_t* cmn, con
     cmn->mip_level_count = 1;
     cmn->slice = desc->slice;
     cmn->slice_count = 1;
+    cmn->format = img->cmn.pixel_format;
 }
 
 _SOKOL_PRIVATE void _sg_view_common_init(_sg_view_common_t* cmn, const sg_view_desc* desc, _sg_buffer_t* buf, _sg_image_t* img) {
@@ -10268,6 +10292,7 @@ _SOKOL_PRIVATE void _sg_dummy_setup_backend(const sg_desc* desc) {
     SOKOL_ASSERT(desc);
     _SOKOL_UNUSED(desc);
     _sg.backend = SG_BACKEND_DUMMY;
+    _sg.features.texture_view_formats = true;
     for (int i = SG_PIXELFORMAT_R8; i < SG_PIXELFORMAT_BC1_RGBA; i++) {
         _sg.formats[i].sample = true;
         _sg.formats[i].filter = true;
@@ -11447,6 +11472,9 @@ _SOKOL_PRIVATE void _sg_gl_init_caps_glcore(void) {
     _sg.features.mrt_independent_write_mask = true;
     _sg.features.compute = version >= 430;
     _sg.features.gl_texture_views = version >= 430;
+    #if defined(_SOKOL_GL_HAS_TEXVIEWS) && defined(_SOKOL_GL_HAS_TEXSTORAGE)
+    _sg.features.texture_view_formats = _sg.features.gl_texture_views;
+    #endif
     #if defined(_SOKOL_GL_HAS_MSAA_TEXTURES)
     _sg.features.msaa_texture_bindings = true;
     #else
@@ -12973,7 +13001,7 @@ _SOKOL_PRIVATE sg_resource_state _sg_gl_create_view(_sg_view_t* view, const sg_v
                 const GLuint num_levels = (GLuint)view->cmn.img.mip_level_count;
                 const GLuint min_layer = (GLuint)view->cmn.img.slice;
                 const GLuint num_layers = (GLuint)view->cmn.img.slice_count;
-                const GLenum ifmt = _sg_gl_teximage_internal_format(img->cmn.pixel_format);
+                const GLenum ifmt = _sg_gl_teximage_internal_format(view->cmn.img.format);
                 glGenTextures(1, &view->gl.tex_view[slot]);
                 glTextureView(view->gl.tex_view[slot], img->gl.target, img->gl.tex[slot], ifmt, min_level, num_levels, min_layer, num_layers);
             }
@@ -14851,10 +14879,10 @@ _SOKOL_PRIVATE DXGI_FORMAT _sg_d3d11_base_pixel_format(sg_pixel_format fmt) {
     };
 }
 
-_SOKOL_PRIVATE DXGI_FORMAT _sg_d3d11_texture_pixel_format(sg_pixel_format fmt) {
-    if (fmt == SG_PIXELFORMAT_SRGB8A8) {
+_SOKOL_PRIVATE DXGI_FORMAT _sg_d3d11_texture_pixel_format(sg_pixel_format fmt, sg_pixel_format view_fmt) {
+    if ((fmt == SG_PIXELFORMAT_SRGB8A8) || (view_fmt == SG_PIXELFORMAT_SRGB8A8)) {
         return DXGI_FORMAT_R8G8B8A8_TYPELESS;
-    } else if (fmt == SG_PIXELFORMAT_SBGR8A8) {
+    } else if ((fmt == SG_PIXELFORMAT_SBGR8A8) || (view_fmt == SG_PIXELFORMAT_SBGR8A8)) {
         return DXGI_FORMAT_B8G8R8A8_TYPELESS;
     } else {
         return _sg_d3d11_base_pixel_format(fmt);
@@ -15124,6 +15152,7 @@ _SOKOL_PRIVATE void _sg_d3d11_init_caps(void) {
     // technically irrelevant since the bytes-per-row alignment rule only affects non-staging buffers
     _sg.features.copy_buffer_to_image_relaxed_bytes_per_row = true;
     _sg.features.copy_image_to_image_relaxed_pixel_format = true;
+    _sg.features.texture_view_formats = true;
 
     _sg.limits.max_image_size_2d = 16 * 1024;
     _sg.limits.max_image_size_cube = 16 * 1024;
@@ -15282,7 +15311,7 @@ _SOKOL_PRIVATE sg_resource_state _sg_d3d11_create_image(_sg_image_t* img, const 
     const bool injected = (0 != desc->d3d11_texture);
     const bool msaa = (img->cmn.sample_count > 1);
     SOKOL_ASSERT(!(msaa && (img->cmn.type == SG_IMAGETYPE_CUBE)));
-    img->d3d11.format = _sg_d3d11_texture_pixel_format(img->cmn.pixel_format);
+    img->d3d11.format = _sg_d3d11_texture_pixel_format(img->cmn.pixel_format, img->cmn.view_format);
     if (img->d3d11.format == DXGI_FORMAT_UNKNOWN) {
         _SG_ERROR(D3D11_CREATE_2D_TEXTURE_UNSUPPORTED_PIXEL_FORMAT);
         return SG_RESOURCESTATE_FAILED;
@@ -15971,7 +16000,7 @@ _SOKOL_PRIVATE sg_resource_state _sg_d3d11_create_view(_sg_view_t* view, const s
         } else if (view->cmn.type == SG_VIEWTYPE_TEXTURE) {
 
             _SG_STRUCT(D3D11_SHADER_RESOURCE_VIEW_DESC, d3d11_srv_desc);
-            d3d11_srv_desc.Format = _sg_d3d11_srv_pixel_format(img->cmn.pixel_format);
+            d3d11_srv_desc.Format = _sg_d3d11_srv_pixel_format(view->cmn.img.format);
             switch (img->cmn.type) {
                 case SG_IMAGETYPE_2D:
                     if (msaa) {
@@ -17382,6 +17411,7 @@ _SOKOL_PRIVATE void _sg_mtl_init_caps(void) {
     _sg.features.copy_buffer_to_image_relaxed_buffer_type = true;
     _sg.features.copy_buffer_to_image_relaxed_bytes_per_row = true;
     _sg.features.copy_image_to_image_relaxed_pixel_format = true;
+    _sg.features.texture_view_formats = true;
 
     _sg.features.image_clamp_to_border = false;
     #if (MAC_OS_X_VERSION_MAX_ALLOWED >= 120000) || (__IPHONE_OS_VERSION_MAX_ALLOWED >= 140000)
@@ -17832,6 +17862,9 @@ _SOKOL_PRIVATE bool _sg_mtl_init_texdesc(MTLTextureDescriptor* mtl_desc, _sg_ima
     }
     if (usg->storage_image) {
         mtl_tex_usage |= MTLTextureUsageShaderWrite;
+    }
+    if (img->cmn.view_format != _SG_PIXELFORMAT_DEFAULT) {
+        mtl_tex_usage |= MTLTextureUsagePixelFormatView;
     }
     mtl_desc.usage = mtl_tex_usage;
 
@@ -18336,7 +18369,7 @@ _SOKOL_PRIVATE sg_resource_state _sg_mtl_create_view(_sg_view_t* view, const sg_
         for (int slot = 0; slot < img->cmn.num_slots; slot++) {
             SOKOL_ASSERT(img->mtl.tex[slot] != _SG_MTL_INVALID_SLOT_INDEX);
             id<MTLTexture> mtl_tex_view = [_sg_mtl_id(img->mtl.tex[slot])
-                newTextureViewWithPixelFormat: _sg_mtl_pixel_format(img->cmn.pixel_format)
+                newTextureViewWithPixelFormat: _sg_mtl_pixel_format(cmn->format)
                 textureType: _sg_mtl_texture_type(img->cmn.type, img->cmn.sample_count > 1)
                 levels: NSMakeRange((NSUInteger)cmn->mip_level, (NSUInteger)cmn->mip_level_count)
                 slices: NSMakeRange((NSUInteger)cmn->slice, (NSUInteger)cmn->slice_count)];
@@ -19789,6 +19822,7 @@ _SOKOL_PRIVATE void _sg_wgpu_init_caps(void) {
     // when copying from non-staging buffer, bytes-per-row must be multiple of 256
     _sg.features.copy_buffer_to_image_relaxed_bytes_per_row = false;
     _sg.features.copy_image_to_image_relaxed_pixel_format = true;
+    _sg.features.texture_view_formats = true;
 
     wgpuDeviceGetLimits(_sg.wgpu.dev, &_sg.wgpu.limits);
 
@@ -20766,6 +20800,12 @@ _SOKOL_PRIVATE sg_resource_state _sg_wgpu_create_image(_sg_image_t* img, const s
         wgpu_tex_desc.format = _sg_wgpu_textureformat(img->cmn.pixel_format);
         wgpu_tex_desc.mipLevelCount = (uint32_t) img->cmn.num_mipmaps;
         wgpu_tex_desc.sampleCount = (uint32_t) img->cmn.sample_count;
+        WGPUTextureFormat wgpu_view_fmt = WGPUTextureFormat_Undefined;
+        if (img->cmn.view_format != _SG_PIXELFORMAT_DEFAULT) {
+            wgpu_view_fmt = _sg_wgpu_textureformat(img->cmn.view_format);
+            wgpu_tex_desc.viewFormatCount = 1;
+            wgpu_tex_desc.viewFormats = &wgpu_view_fmt;
+        }
         img->wgpu.tex = wgpuDeviceCreateTexture(_sg.wgpu.dev, &wgpu_tex_desc);
         if (0 == img->wgpu.tex) {
             _SG_ERROR(WGPU_CREATE_TEXTURE_FAILED);
@@ -21245,6 +21285,7 @@ _SOKOL_PRIVATE sg_resource_state _sg_wgpu_create_view(_sg_view_t* view, const sg
         SOKOL_ASSERT(view->cmn.img.slice_count >= 1);
         _SG_STRUCT(WGPUTextureViewDescriptor, wgpu_texview_desc);
         wgpu_texview_desc.label = _sg_wgpu_stringview(desc->label);
+        wgpu_texview_desc.format = _sg_wgpu_textureformat(view->cmn.img.format);
         wgpu_texview_desc.baseMipLevel = (uint32_t)view->cmn.img.mip_level;
         wgpu_texview_desc.mipLevelCount = (uint32_t)view->cmn.img.mip_level_count;
         if (img->cmn.type == SG_IMAGETYPE_3D) {
@@ -23704,6 +23745,7 @@ _SOKOL_PRIVATE void _sg_vk_init_caps(void) {
     _sg.features.copy_buffer_to_image_relaxed_buffer_type = true;
     _sg.features.copy_buffer_to_image_relaxed_bytes_per_row = true;
     _sg.features.copy_image_to_image_relaxed_pixel_format = true;
+    _sg.features.texture_view_formats = true;
 
     SOKOL_ASSERT(_sg.vk.phys_dev);
     _sg.vk.descriptor_buffer_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT;
@@ -24050,6 +24092,15 @@ _SOKOL_PRIVATE sg_resource_state _sg_vk_create_image(_sg_image_t* img, const sg_
     _SG_STRUCT(VkImageCreateInfo, create_info);
     create_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     create_info.flags = _sg_vk_image_create_flags(img->cmn.type);
+    const VkFormat vk_fmts[2] = { _sg_vk_format(img->cmn.pixel_format), _sg_vk_format(img->cmn.view_format) };
+    _SG_STRUCT(VkImageFormatListCreateInfo, fmt_list_info);
+    if (img->cmn.view_format != _SG_PIXELFORMAT_DEFAULT) {
+        fmt_list_info.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO;
+        fmt_list_info.viewFormatCount = 2;
+        fmt_list_info.pViewFormats = vk_fmts;
+        create_info.pNext = &fmt_list_info;
+        create_info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+    }
     create_info.imageType = _sg_vk_image_type(img->cmn.type);
     create_info.format = _sg_vk_format(desc->pixel_format);
     create_info.extent.width = (uint32_t)img->cmn.width;
@@ -24672,7 +24723,7 @@ _SOKOL_PRIVATE sg_resource_state _sg_vk_create_view(_sg_view_t* view, const sg_v
         } else {
             create_info.viewType = _sg_vk_attachment_image_view_type(img->cmn.type);
         }
-        create_info.format = _sg_vk_format(img->cmn.pixel_format);
+        create_info.format = _sg_vk_format(view->cmn.img.format);
         if (view->cmn.type == SG_VIEWTYPE_DEPTHSTENCILATTACHMENT) {
             create_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
             if (_sg_is_depth_stencil_format(img->cmn.pixel_format)) {
@@ -26164,6 +26215,16 @@ _SOKOL_PRIVATE bool _sg_validate_image_desc(const sg_image_desc* desc) {
             requires_initial_data = false;
             _SG_VALIDATE(0 == desc->data.size, VALIDATE_IMAGEDESC_INJECTED_EXPECT_NO_DATA);
         }
+        if (desc->view_format != _SG_PIXELFORMAT_DEFAULT) {
+            const sg_pixel_format vfmt = desc->view_format;
+            const bool srgb_pair =
+                ((fmt == SG_PIXELFORMAT_RGBA8) && (vfmt == SG_PIXELFORMAT_SRGB8A8)) ||
+                ((fmt == SG_PIXELFORMAT_SRGB8A8) && (vfmt == SG_PIXELFORMAT_RGBA8)) ||
+                ((fmt == SG_PIXELFORMAT_BGRA8) && (vfmt == SG_PIXELFORMAT_SBGR8A8)) ||
+                ((fmt == SG_PIXELFORMAT_SBGR8A8) && (vfmt == SG_PIXELFORMAT_BGRA8));
+            _SG_VALIDATE(_sg.features.texture_view_formats, VALIDATE_IMAGEDESC_VIEWFORMAT_NOT_SUPPORTED);
+            _SG_VALIDATE(srgb_pair && !usg->storage_image, VALIDATE_IMAGEDESC_VIEWFORMAT);
+        }
         if (requires_initial_data) {
             _SG_VALIDATE(desc->data.ptr, VALIDATE_IMAGEDESC_INITIAL_DATA_REQUIRED);
         }
@@ -26738,6 +26799,9 @@ _SOKOL_PRIVATE bool _sg_validate_view_desc(const sg_view_desc* desc) {
                     if (!_sg.features.msaa_texture_bindings) {
                         _SG_VALIDATE(img->cmn.sample_count == 1, VALIDATE_VIEWDESC_TEXTURE_EXPECT_NO_MSAA);
                     }
+                    _SG_VALIDATE((tex_desc->format == _SG_PIXELFORMAT_DEFAULT) ||
+                                 (tex_desc->format == img->cmn.pixel_format) ||
+                                 (tex_desc->format == img->cmn.view_format), VALIDATE_VIEWDESC_TEXTURE_FORMAT);
                     break;
                 case SG_VIEWTYPE_COLORATTACHMENT:
                     SOKOL_ASSERT(img);
@@ -30268,6 +30332,7 @@ SOKOL_API_IMPL sg_image_desc sg_query_image_desc(sg_image img_id) {
         desc.num_mipmaps = img->cmn.num_mipmaps;
         desc.usage = img->cmn.usage;
         desc.pixel_format = img->cmn.pixel_format;
+        desc.view_format = img->cmn.view_format;
         desc.sample_count = img->cmn.sample_count;
     }
     return desc;
@@ -30492,6 +30557,7 @@ SOKOL_API_IMPL sg_view_desc sg_query_view_desc(sg_view view_id) {
                 desc.texture.mip_levels.count = view->cmn.img.mip_level_count;
                 desc.texture.slices.base = view->cmn.img.slice;
                 desc.texture.slices.count = view->cmn.img.slice_count;
+                desc.texture.format = view->cmn.img.format;
                 break;
             case SG_VIEWTYPE_COLORATTACHMENT:
                 desc.color_attachment.image.id = view->cmn.img.ref.sref.id;

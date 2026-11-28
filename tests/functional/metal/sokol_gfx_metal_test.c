@@ -4102,4 +4102,22 @@ UTEST(sokol_gfx_metal, no_leaks_full_lifecycle) {
     T(metal_mock_live_objects_total() == 0);
 }
 
+UTEST(sokol_gfx_metal, texture_view_format) {
+    setup();
+    static uint32_t pixels[4 * 4];
+    sg_image img = sg_make_image(&(sg_image_desc){
+        .width = 4, .height = 4,
+        .pixel_format = SG_PIXELFORMAT_RGBA8,
+        .view_format = SG_PIXELFORMAT_SRGB8A8,
+        .data = SG_RANGE(pixels),
+    });
+    metal_mock_texture_info_t info;
+    T(metal_mock_texture_info(sg_mtl_query_image_info(img).tex[0], &info));
+    T(0 != (info.usage & MTLTextureUsagePixelFormatView));
+    sg_make_view(&(sg_view_desc){ .texture = { .image = img, .format = SG_PIXELFORMAT_SRGB8A8 } });
+    const metal_mock_call_t* call = metal_mock_last_call(METAL_MOCK_FUNC_newTextureViewWithPixelFormat);
+    T(call && (call->args[0].u == MTLPixelFormatRGBA8Unorm_sRGB));
+    teardown();
+}
+
 UTEST_MAIN()

@@ -8074,3 +8074,56 @@ UTEST(sokol_gfx, draw_indirect_write_buffer_transient_after_skipped_draw_ok) {
     sg_commit();
     sg_shutdown();
 }
+
+static sg_image make_rgba8_image(sg_pixel_format view_fmt) {
+    static uint32_t pixels[4 * 4];
+    return sg_make_image(&(sg_image_desc){
+        .width = 4, .height = 4,
+        .pixel_format = SG_PIXELFORMAT_RGBA8,
+        .view_format = view_fmt,
+        .data = SG_RANGE(pixels),
+    });
+}
+
+UTEST(sokol_gfx, texture_view_format) {
+    setup(&(sg_desc){0});
+    const sg_image img = make_rgba8_image(SG_PIXELFORMAT_SRGB8A8);
+    T(sg_query_image_state(img) == SG_RESOURCESTATE_VALID);
+    T(sg_query_image_desc(img).view_format == SG_PIXELFORMAT_SRGB8A8);
+    const sg_view srgb_view = sg_make_view(&(sg_view_desc){
+        .texture = { .image = img, .format = SG_PIXELFORMAT_SRGB8A8 },
+    });
+    T(sg_query_view_desc(srgb_view).texture.format == SG_PIXELFORMAT_SRGB8A8);
+    const sg_view def_view = sg_make_view(&(sg_view_desc){ .texture.image = img });
+    T(sg_query_view_desc(def_view).texture.format == SG_PIXELFORMAT_RGBA8);
+    T(num_log_called == 0);
+    sg_shutdown();
+}
+
+UTEST(sokol_gfx, make_image_validate_view_format) {
+    setup(&(sg_desc){0});
+    const sg_image img = make_rgba8_image(SG_PIXELFORMAT_BGRA8);
+    T(sg_query_image_state(img) == SG_RESOURCESTATE_FAILED);
+    T(log_items[0] == SG_LOGITEM_VALIDATE_IMAGEDESC_VIEWFORMAT);
+    sg_shutdown();
+}
+
+UTEST(sokol_gfx, make_image_validate_view_format_not_supported) {
+    setup(&(sg_desc){0});
+    _sg.features.texture_view_formats = false;
+    const sg_image img = make_rgba8_image(SG_PIXELFORMAT_SRGB8A8);
+    T(sg_query_image_state(img) == SG_RESOURCESTATE_FAILED);
+    T(log_items[0] == SG_LOGITEM_VALIDATE_IMAGEDESC_VIEWFORMAT_NOT_SUPPORTED);
+    sg_shutdown();
+}
+
+UTEST(sokol_gfx, make_view_validate_texture_format) {
+    setup(&(sg_desc){0});
+    const sg_image img = make_rgba8_image(_SG_PIXELFORMAT_DEFAULT);
+    const sg_view view = sg_make_view(&(sg_view_desc){
+        .texture = { .image = img, .format = SG_PIXELFORMAT_SRGB8A8 },
+    });
+    T(sg_query_view_state(view) == SG_RESOURCESTATE_FAILED);
+    T(log_items[0] == SG_LOGITEM_VALIDATE_VIEWDESC_TEXTURE_FORMAT);
+    sg_shutdown();
+}

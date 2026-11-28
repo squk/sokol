@@ -4808,4 +4808,24 @@ UTEST(sokol_gfx_gl, no_leaks_full_lifecycle) {
     T(gl_mock_live_objects_total() == 0);
 }
 
+UTEST(sokol_gfx_gl, texture_view_format) {
+    setup();
+    // only GL 4.3 has glTextureView (GLES mock versions are 300..320)
+    T(sg_query_features().texture_view_formats == (gl_mock_version() == 430));
+    if (sg_query_features().texture_view_formats) {
+        static uint32_t pixels[4 * 4];
+        sg_image img = sg_make_image(&(sg_image_desc){
+            .width = 4, .height = 4,
+            .pixel_format = SG_PIXELFORMAT_RGBA8,
+            .view_format = SG_PIXELFORMAT_SRGB8A8,
+            .data = SG_RANGE(pixels),
+        });
+        sg_make_view(&(sg_view_desc){ .texture = { .image = img, .format = SG_PIXELFORMAT_SRGB8A8 } });
+        const gl_mock_call_t* call = gl_mock_last_call(GL_MOCK_FUNC_glTextureView);
+        T(call && (call->args[3].i == GL_SRGB8_ALPHA8));
+        T(no_errors());
+    }
+    teardown();
+}
+
 UTEST_MAIN()

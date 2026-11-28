@@ -3762,4 +3762,24 @@ UTEST(sokol_gfx_wgpu, dispatch_indirect_rejected) {
     teardown();
 }
 
+UTEST(sokol_gfx_wgpu, texture_view_format) {
+    setup();
+    static uint32_t pixels[4 * 4];
+    sg_image img = sg_make_image(&(sg_image_desc){
+        .width = 4, .height = 4,
+        .pixel_format = SG_PIXELFORMAT_RGBA8,
+        .view_format = SG_PIXELFORMAT_SRGB8A8,
+        .data = SG_RANGE(pixels),
+    });
+    wgpu_mock_texture_info_t info;
+    T(wgpu_mock_texture_info(sg_wgpu_query_image_info(img).tex, &info));
+    T((info.view_format_count == 1) && (info.view_formats[0] == WGPUTextureFormat_RGBA8UnormSrgb));
+    sg_view view = sg_make_view(&(sg_view_desc){ .texture = { .image = img, .format = SG_PIXELFORMAT_SRGB8A8 } });
+    wgpu_mock_texture_view_info_t vinfo;
+    T(wgpu_mock_texture_view_info(sg_wgpu_query_view_info(view).view, &vinfo));
+    T(vinfo.format == WGPUTextureFormat_RGBA8UnormSrgb);
+    T(wgpu_mock_total_errors() == 0);
+    teardown();
+}
+
 UTEST_MAIN()

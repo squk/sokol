@@ -1,5 +1,14 @@
 ## Updates
 
+### 28-Nov-2026
+
+- sokol_gfx.h: texture views can now use an sRGB pixel format on a linear
+  image and vice versa (e.g. to sample an RGBA8 image with hardware sRGB
+  decoding). This adds `sg_image_desc.view_format`, `sg_texture_view_desc.format`
+  and the feature flag `sg_features.texture_view_formats` (false on GLES3,
+  WebGL2 and GL < 4.3). For details see the section `TEXTURE VIEW FORMATS`
+  in the `sg_image_desc` documentation.
+
 ### 21-Nov-2026
 
 - sokol_gfx.h: added indirect draw and dispatch on backends with

@@ -58,6 +58,7 @@
 #define WGPU_MOCK_MAX_CALLS (8192)
 #define WGPU_MOCK_MAX_CALL_ARGS (8)
 #define WGPU_MOCK_MAX_STRING (128)
+#define WGPU_MOCK_MAX_VIEW_FORMATS (8)
 #define WGPU_MOCK_MAX_ERRORS (64)
 #define WGPU_MOCK_MAX_ERROR_STRING (192)
 #define WGPU_MOCK_MAX_BIND_ENTRIES (64)
@@ -230,6 +231,9 @@ typedef struct {
     uint32_t mip_level_count;
     uint32_t sample_count;
     WGPUTextureUsage usage;
+    // WGPUTextureDescriptor.viewFormats (truncated to WGPU_MOCK_MAX_VIEW_FORMATS)
+    uint32_t view_format_count;
+    WGPUTextureFormat view_formats[WGPU_MOCK_MAX_VIEW_FORMATS];
     int num_views;                  // views created from this texture
     int num_queue_writes;
     // last wgpuQueueWriteTexture() into this texture

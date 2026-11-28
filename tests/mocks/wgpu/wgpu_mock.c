@@ -749,6 +749,9 @@ static obj_t* texture_create(const WGPUTextureDescriptor* d) {
     ti->mip_level_count = d->mipLevelCount;
     ti->sample_count = d->sampleCount;
     ti->usage = d->usage;
+    for (size_t i = 0; (i < d->viewFormatCount) && (i < WGPU_MOCK_MAX_VIEW_FORMATS); i++) {
+        ti->view_formats[ti->view_format_count++] = d->viewFormats[i];
+    }
     sv_copy(ti->label, sizeof(ti->label), d->label);
     const char* l = label_or_empty(ti->label);
     const fmt_info_t* fi = fmt_info(d->format);
@@ -958,6 +961,14 @@ static obj_t* view_create(obj_t* tex, const WGPUTextureViewDescriptor* desc) {
         const bool srgb_ok = vfi && (vfi->base == fi->base) && !(fi->flags & (F_DEPTH | F_STENCIL));
         if (!depth_only_ok && !srgb_ok) {
             err("CreateView(%s): view format %d is not compatible with texture format %d", l, (int)fmt, (int)ti->format);
+        }
+        // a different view format must be listed in WGPUTextureDescriptor.viewFormats
+        bool listed = depth_only_ok;
+        for (uint32_t i = 0; i < ti->view_format_count; i++) {
+            listed |= (ti->view_formats[i] == fmt);
+        }
+        if (!listed) {
+            err("CreateView(%s): view format %d is not in the texture's viewFormats", l, (int)fmt);
         }
     }
     switch (aspect) {

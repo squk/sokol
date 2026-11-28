@@ -237,6 +237,7 @@ typedef NS_OPTIONS(NSUInteger, MTLTextureUsage) {
     MTLTextureUsageShaderRead = 0x0001,
     MTLTextureUsageShaderWrite = 0x0002,
     MTLTextureUsageRenderTarget = 0x0004,
+    MTLTextureUsagePixelFormatView = 0x0010,
 };
 
 @interface MTLTextureDescriptor : NSObject
